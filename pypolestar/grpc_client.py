@@ -12,6 +12,7 @@ Protocol definitions reconstructed from Polestar Android app v5.5.0.
 import logging
 import uuid
 from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
 
 import grpc
 import grpc.aio
@@ -40,6 +41,18 @@ C3_DISCOVERY_URL = "https://cnepmob.volvocars.com"
 GRPC_PCCS_HOST = "api.pccs-prod.plstr.io"
 GRPC_PORT = 443
 GRPC_TIMEOUT = 30
+
+try:
+    GRPC_USER_AGENT = f"pypolestar/{version('pypolestar')}"
+except PackageNotFoundError:
+    GRPC_USER_AGENT = "pypolestar"
+
+# PCCS answers PERMISSION_DENIED to the stock grpc-python user agent on Linux
+# ("grpc-python-asyncio/<ver> grpc-c/<ver> (linux; chttp2)") -- that is, to
+# every Home Assistant install -- while the very same call from macOS succeeds.
+# Putting our own product token in front of the default user agent is enough
+# for the request to be accepted, and identifies the client honestly.
+GRPC_CHANNEL_OPTIONS = [("grpc.primary_user_agent", GRPC_USER_AGENT)]
 
 # gRPC status codes that mean "this vehicle will never serve this data".
 #
@@ -98,11 +111,11 @@ class PolestarGrpcClient:
         # Discover C3 gRPC host dynamically
         c3_host, c3_port = await self._discover_c3_host()
         c3_target = f"{c3_host}:{c3_port}"
-        self.c3_channel = grpc.aio.secure_channel(c3_target, creds)
+        self.c3_channel = grpc.aio.secure_channel(c3_target, creds, options=GRPC_CHANNEL_OPTIONS)
         self.logger.debug("gRPC C3 channel created for %s", c3_target)
 
         pccs_target = f"{GRPC_PCCS_HOST}:{GRPC_PORT}"
-        self.pccs_channel = grpc.aio.secure_channel(pccs_target, creds)
+        self.pccs_channel = grpc.aio.secure_channel(pccs_target, creds, options=GRPC_CHANNEL_OPTIONS)
         self.logger.debug("gRPC PCCS channel created for %s", pccs_target)
 
         # Only now that fresh channels are in place is it worth re-evaluating

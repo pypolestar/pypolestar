@@ -7,7 +7,7 @@ import grpc.aio
 import httpx
 import pytest
 
-from pypolestar.grpc_client import PolestarGrpcClient
+from pypolestar.grpc_client import C3_DISCOVERY_URL, GRPC_PCCS_HOST, GRPC_USER_AGENT, PolestarGrpcClient
 
 VIN = "YSMYKEAE7RB000000"
 TOKEN = "token"
@@ -123,3 +123,31 @@ def test_failed_reconnect_keeps_unsupported_vehicles():
     assert client.is_target_soc_supported(VIN) is False
     assert asyncio.run(client.get_target_soc(VIN, TOKEN)) is None
     assert channel.calls == 1, "a failed reconnect must not resurrect refused calls"
+
+
+def test_channels_identify_as_pypolestar(monkeypatch):
+    """PCCS refuses the stock grpc-python user agent on Linux, so every channel must set its own."""
+
+    class DiscoverySession:
+        async def get(self, *args, **kwargs):
+            return httpx.Response(
+                200,
+                json={"c3": {"grpcHost": "c3.example", "grpcPort": 443}},
+                request=httpx.Request("GET", C3_DISCOVERY_URL),
+            )
+
+    channel_options = {}
+
+    def secure_channel(target, credentials, options=None):
+        channel_options[target] = dict(options or [])
+        return object()
+
+    monkeypatch.setattr(grpc.aio, "secure_channel", secure_channel)
+    client = PolestarGrpcClient(client_session=DiscoverySession())  # type: ignore[arg-type]
+    asyncio.run(client.connect())
+
+    assert GRPC_USER_AGENT.startswith("pypolestar")
+    assert channel_options == {
+        "c3.example:443": {"grpc.primary_user_agent": GRPC_USER_AGENT},
+        f"{GRPC_PCCS_HOST}:443": {"grpc.primary_user_agent": GRPC_USER_AGENT},
+    }
